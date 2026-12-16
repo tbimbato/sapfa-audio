@@ -1,9 +1,11 @@
 .venv/
 __pycache__/
+.DS_Store
+notes.md
 
-m1.wav
-# local recordings and outputs in the repo root (examples live in example/)
+# personal recordings, outputs and scripts (examples live in example/)
+personal/
+# outputs of runs in the repo root
 /*.wav
 /*.png
 /*.csv
-.DS_Store

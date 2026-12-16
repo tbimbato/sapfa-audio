@@ -1,19 +1,31 @@
+# /// script
+# requires-python = "==3.12.*"
+# dependencies = ["numpy", "scipy", "soundfile", "matplotlib", "pandas", "librosa", "tqdm",
+#                 "questionary", "sounddevice", "av"]
+# ///
 """SAPFA - Spectral Audio Partials Frequency Annotator.
 
-Usage: python sapfa.py input.wav|flac [-p low|mid|high|extra] [-o outdir] [--dpi N]
+Usage: python sapfa.py input.wav|flac|mp3|m4a… [-p low|mid|high|extra] [-o outdir] [--dpi N]
+       python sapfa.py            (interactive menu and player)
 """
 import argparse
 import math
+import multiprocessing
+import shlex
+import webbrowser
 from pathlib import Path
 
+import av
 import librosa
-import matplotlib
-matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 import soundfile as sf
+from matplotlib.backends.backend_agg import FigureCanvasAgg
+from matplotlib.figure import Figure
+from matplotlib.scale import InvertedLogTransform
 from matplotlib.ticker import ScalarFormatter
+from matplotlib.transforms import IdentityTransform, blended_transform_factory
 from scipy.signal import find_peaks
 from scipy.signal.windows import blackmanharris
 from tqdm import tqdm
@@ -36,8 +48,22 @@ DB_RANGE = 70       # dynamic range shown in the spectrogram
 NOTE_NAMES = ["Do", "Do#", "Re", "Re#", "Mi", "Fa", "Fa#", "Sol", "Sol#", "La", "La#", "Si"]
 
 
+def read_audio(path):
+    """Samples as (frames, channels). libsndfile formats (WAV, FLAC, AIFF, MP3, OGG) directly,
+    the rest (M4A/AAC, Opus, soundtracks of videos…) through the ffmpeg bundled with PyAV."""
+    try:
+        return sf.read(path, always_2d=True)
+    except sf.LibsndfileError:
+        with av.open(str(path)) as f:
+            stream = f.streams.audio[0]
+            to_float = av.AudioResampler(format="fltp")  # planar float32: (channels, samples)
+            x = np.concatenate([r.to_ndarray() for frame in f.decode(stream) for r in to_float.resample(frame)],
+                               axis=1)
+            return x.T.astype(float), stream.rate
+
+
 def load_mono(path):
-    x, sr = sf.read(path, always_2d=True)
+    x, sr = read_audio(path)
     return x.mean(axis=1), sr
 
 
@@ -124,17 +150,29 @@ def analyze(x, sr, win_s=PRECISION["high"]):
 
 
 def plot(x, sr, times, tracks, df, path, dpi=500):
+    plt.style.use("dark_background")
+    fig = Figure(figsize=(16, 18))
+    FigureCanvasAgg(fig)  # no GUI backend: the player uses pyplot
+    draw(fig.subplots(), x, sr, times, tracks, df)
+    fig.savefig(path, dpi=dpi, bbox_inches="tight")
+
+
+def draw(ax, x, sr, times, tracks, df, fontsize=4):
+    """Spectrogram with the labeled partials, on a log frequency axis."""
     # constant-Q background: uniform line thickness on the log axis (measurements stay on the STFT)
     bpo = 48
     cqt = librosa.cqt(x, sr=sr, hop_length=HOP, fmin=FMIN, n_bins=int(bpo * np.log2(FMAX / FMIN)),
                       bins_per_octave=bpo, scale=False)
     cqt_db = 20 * np.log10(2 * np.abs(cqt) + 1e-12)
-    cqt_freqs = librosa.cqt_frequencies(len(cqt), fmin=FMIN, bins_per_octave=bpo)
 
-    plt.style.use("dark_background")
-    fig, ax = plt.subplots(figsize=(16, 18))
+    # image laid out in log2(Hz), mapped back to Hz by the transform: much faster to redraw than a mesh
     vmax = cqt_db.max()
-    ax.pcolormesh(times, cqt_freqs, cqt_db[:, :len(times)], cmap="gray", vmin=vmax - DB_RANGE, vmax=vmax)
+    half = HOP / sr / 2
+    ax.imshow(cqt_db[:, :len(times)], cmap="gray", vmin=vmax - DB_RANGE, vmax=vmax, origin="lower",
+              aspect="auto", interpolation="nearest",
+              extent=(times[0] - half, times[-1] + half,
+                      np.log2(FMIN) - 0.5 / bpo, np.log2(FMIN) + (len(cqt) - 0.5) / bpo),
+              transform=blended_transform_factory(IdentityTransform(), InvertedLogTransform(2)) + ax.transData)
     ax.set_yscale("log")
     ax.set_ylim(FMIN, FMAX)
     ax.set_yticks([20, 50, 100, 200, 500, 1000, 2000, 5000])
@@ -143,7 +181,7 @@ def plot(x, sr, times, tracks, df, path, dpi=500):
     ax.set_ylabel("Frequency (Hz)")
 
     # labels: strongest tracks first; if the spot is taken, slide forward along the track
-    renderer = fig.canvas.get_renderer()
+    renderer = ax.figure.canvas.get_renderer()
     placed = []
     for i in df.amp_db.to_numpy().argsort()[::-1]:
         t, row = tracks[i], df.iloc[i]
@@ -151,7 +189,7 @@ def plot(x, sr, times, tracks, df, path, dpi=500):
             continue
         ax.plot(times[t[:, 0].astype(int)], t[:, 1], color=ACCENT, lw=0.3)
         label = ax.text(0, 0, f"{row.freq_hz:.1f} Hz {row.note} {row.cents:+d}c", color=ACCENT,
-                        fontsize=4, va="bottom",
+                        fontsize=fontsize, va="bottom",
                         bbox=dict(boxstyle="round,pad=0.2", fc="black", alpha=0.6, lw=0))
         for j in range(0, len(t), max(1, len(t) // 50)):
             label.set_position((times[int(t[j, 0])], t[j, 1]))
@@ -161,28 +199,71 @@ def plot(x, sr, times, tracks, df, path, dpi=500):
                 break
         else:
             label.remove()
-    fig.savefig(path, dpi=dpi, bbox_inches="tight")
+
+
+def run(audio, outdir=None, precision="high", dpi=500):
+    """Analyze, save CSV and PNG. Returns the results for the player."""
+    audio = Path(audio)
+    outdir = Path(outdir or audio.parent)
+    outdir.mkdir(parents=True, exist_ok=True)
+    base = outdir / f"{audio.stem}_{precision}"
+
+    x, sr = load_mono(audio)
+    times, tracks, df = analyze(x, sr, PRECISION[precision])
+    df.to_csv(f"{base}.csv", index=False, float_format="%.3f")
+    plot(x, sr, times, tracks, df, f"{base}.png", dpi)
+    print(f"{base.name}.png saved in {outdir}/")
+    return x, sr, times, tracks, df, Path(f"{base}.png")
+
+
+def ask_path(raw):
+    """Path typed or dragged into the terminal: may be quoted or escaped."""
+    raw = raw.strip()
+    if not Path(raw).expanduser().exists():
+        try:
+            raw = " ".join(shlex.split(raw))
+        except ValueError:  # unbalanced quote
+            pass
+    return Path(raw).expanduser()
+
+
+def menu():
+    import questionary as q
+    from player import Player  # the player imports this module
+
+    while True:
+        audio = ask_path(q.path("Audio file:", validate=lambda p: ask_path(p).is_file() or "file not found")
+                         .unsafe_ask())
+        precision = q.select("Precision:", choices=list(PRECISION), default="high").unsafe_ask()
+        dpi = q.text("PNG dpi:", default="500", validate=str.isdigit).unsafe_ask()
+        outdir = ask_path(q.path("Output folder:", default=str(audio.parent), only_directories=True).unsafe_ask())
+        *results, png = run(audio, outdir, precision, int(dpi))
+        while (choice := q.select("Next:", choices=["Player", "Open PNG", "Another file", "Quit"])
+               .unsafe_ask()) != "Another file":
+            if choice == "Quit":
+                return
+            if choice == "Player":  # own process: the menu stays usable, quitting it closes the player
+                multiprocessing.Process(target=Player, args=(audio, *results), daemon=True).start()
+            else:
+                webbrowser.open(png.resolve().as_uri())
 
 
 def main():
-    ap = argparse.ArgumentParser(description="Spectrogram with labeled partials + CSV.")
-    ap.add_argument("audio", help="WAV, FLAC, AIFF or any format read by libsndfile")
-    ap.add_argument("-o", "--outdir", help="output folder (default: next to the wav)")
+    ap = argparse.ArgumentParser(description="Spectrogram with labeled partials + CSV. "
+                                             "Without arguments: interactive menu and player.")
+    ap.add_argument("audio", nargs="?", help="WAV, FLAC, AIFF, MP3, M4A or any format read by ffmpeg")
+    ap.add_argument("-o", "--outdir", help="output folder (default: next to the input)")
     ap.add_argument("-p", "--precision", choices=PRECISION, default="high",
                     help="low: fast, sharp in time; high: slow, separates close partials (default: high)")
     ap.add_argument("--dpi", type=int, default=500, help="PNG resolution (default: 500)")
     args = ap.parse_args()
-
-    audio = Path(args.audio)
-    outdir = Path(args.outdir or audio.parent)
-    outdir.mkdir(parents=True, exist_ok=True)
-    base = outdir / f"{audio.stem}_{args.precision}"
-
-    x, sr = load_mono(audio)
-    times, tracks, df = analyze(x, sr, PRECISION[args.precision])
-    df.to_csv(f"{base}.csv", index=False, float_format="%.3f")
-    plot(x, sr, times, tracks, df, f"{base}.png", args.dpi)
-    print(f"{base.name}.png saved in {outdir}/")
+    if args.audio:
+        run(args.audio, args.outdir, args.precision, args.dpi)
+    else:
+        try:
+            menu()
+        except KeyboardInterrupt:
+            pass
 
 
 if __name__ == "__main__":

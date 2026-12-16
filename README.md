@@ -1,6 +1,6 @@
-# SAPFA — Spectral Audio Partials Frequency Annotator
+# SAPFA: Spectral Audio Partials Frequency Annotator
 
-SAPFA reads an audio file (WAV, FLAC, AIFF…), finds its partials and labels each one with its
+SAPFA reads an audio file (WAV, FLAC, AIFF, MP3, M4A…), finds its partials and labels each one with its
 frequency, the nearest note and the deviation in cents. It writes an annotated spectrogram (PNG)
 and a table of the partials (CSV).
 
@@ -8,17 +8,33 @@ and a table of the partials (CSV).
 
 ## Installation
 
-Tested with Python 3.12.
+Tested only on macOS with Python 3.12; other Unix systems should work (on Linux, playback needs
+PortAudio: `libportaudio2`). Windows is not supported.
+
+**Double-click.** Install [uv](https://docs.astral.sh/uv/) once:
 
 ```bash
-python -m venv .venv
+curl -LsSf https://astral.sh/uv/install.sh | sh
+```
+
+then double-click `sapfa.command`: it opens the interactive menu in a Terminal window. The first
+run downloads Python and the libraries, which takes a couple of minutes. If the folder was
+downloaded as a zip, macOS may refuse to open the file the first time: right-click it and choose
+Open.
+
+**Manual.**
+
+```bash
+python3 -m venv .venv
 .venv/bin/pip install -r requirements.txt
 ```
 
 ## Usage
 
+### CLI tool
+
 ```bash
-.venv/bin/python sapfa.py input.wav
+.venv/bin/python sapfa.py input.wav   # or: uv run sapfa.py input.wav
 .venv/bin/python sapfa.py input.wav -p mid -o out --dpi 300
 ```
 
@@ -29,6 +45,26 @@ python -m venv .venv
 | `--dpi` | `500` | Resolution of the PNG |
 
 The results are saved as `<name>_<precision>.png` and `<name>_<precision>.csv`.
+
+### Interactive mode and player
+
+```bash
+.venv/bin/python sapfa.py
+```
+
+Without arguments, a menu asks for the file and the options, runs the analysis and can open the
+player: the annotated spectrogram in a window, with playback.
+
+| Action | Control |
+|---|---|
+| Play / pause | space |
+| Jump to a time | click |
+| Pan / zoom | drag / mouse wheel |
+| Listen to a frequency band only | shift+drag vertically; repeat for more bands |
+| Reset bands | esc |
+
+Outside the selected bands the sound is silenced: the filter is a spectral mask over the whole
+file, with edges softened over 3 Hz.
 
 ### Precision
 
@@ -49,8 +85,8 @@ into several spurious ones.
 ## Output
 
 **PNG.** A spectrogram on a logarithmic frequency axis from 15 Hz to 5 kHz. Each partial is
-traced and labeled at its start, e.g. `440.0 Hz La4 +0c`. Partials shorter than 0.5 s appear
-in the CSV but are not labeled.
+traced and labeled near its start, e.g. `440.0 Hz La4 +0c`. Partials shorter than 0.5 s appear
+only in the CSV; a label that finds no free spot is dropped.
 
 **CSV.** One row per partial:
 
@@ -60,7 +96,7 @@ in the CSV but are not labeled.
 | `t_start`, `t_end` | Start and end time (s) |
 | `freq_hz` | Median frequency over the partial (Hz) |
 | `amp_db` | Peak amplitude (dBFS; a full-scale sine reads 0 dB) |
-| `note` | Nearest equal-tempered note |
+| `note` | Nearest equal-tempered note, Italian names (Do, Re, Mi…), La4 = 440 Hz |
 | `cents` | Deviation from that note, between -50 and +50 |
 
 ## How it works
