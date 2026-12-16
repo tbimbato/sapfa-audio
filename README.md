@@ -99,6 +99,16 @@ only in the CSV; a label that finds no free spot is dropped.
 | `note` | Nearest equal-tempered note, Italian names (Do, Re, Mi…), La4 = 440 Hz |
 | `cents` | Deviation from that note, between -50 and +50 |
 
+## Example: bumblebee buzz
+
+SAPFA is built for musical sounds, but it works on any harmonic sound. Insect flight is one: the
+wingbeat sets a fundamental and the wings add its harmonics. On an 8 s bumblebee excerpt
+(`example/bumblebee.flac`, from [freesound.org #202993](https://freesound.org/people/sinewave1kHz/sounds/202993/),
+CC0) at `low` precision, SAPFA reads the wingbeat at 157 Hz, with harmonics up to the 12th
+(about 1.9 kHz). Note names and cents mean nothing here: read `freq_hz`.
+
+![Bumblebee buzz](example/bumblebee_low_crop.png)
+
 ## How it works
 
 ```mermaid
