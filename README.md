@@ -153,4 +153,5 @@ start and end times fall within half a window.
 
 ## License
 
-MIT, example sounds included. See [LICENSE](LICENSE).
+MIT, example sounds included, except `example/bumblebee.flac` (CC0, by sinewave1kHz on
+freesound.org). See [LICENSE](LICENSE).

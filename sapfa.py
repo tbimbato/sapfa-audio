@@ -1,7 +1,8 @@
 # /// script
 # requires-python = "==3.12.*"
-# dependencies = ["numpy", "scipy", "soundfile", "matplotlib", "pandas", "librosa", "tqdm",
-#                 "questionary", "sounddevice", "av"]
+# dependencies = ["numpy==2.5.5", "scipy==1.18.1", "soundfile==0.14.0", "matplotlib==3.11.2",
+#                 "pandas==3.1.2", "librosa==1.0.1", "tqdm==4.70.2", "questionary==2.1.1",
+#                 "sounddevice==0.5.6", "av==19.1.0"]
 # ///
 """SAPFA - Spectral Audio Partials Frequency Annotator.
 

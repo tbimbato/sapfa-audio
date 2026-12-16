@@ -1,0 +1,9 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite it as below."
+title: "SAPFA: Spectral Audio Partials Frequency Annotator"
+authors:
+  - given-names: Tommi
+    family-names: Bimbato
+repository-code: "https://github.com/tbimbato/sapfa-audio"
+license: MIT
+date-released: 2026-12-16
